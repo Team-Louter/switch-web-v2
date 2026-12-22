@@ -117,6 +117,7 @@ test('댓글과 답글의 원본 링크를 열 수 있고 미리보기에는 메
   const parent = page.locator('#comment-81')
   const links = parent.getByRole('link', { name: commentHref, exact: true })
   await expect(links).toHaveCount(2)
+  await links.first().scrollIntoViewIfNeeded()
   await expect(links.first()).toHaveAttribute('href', commentHref)
   await expect(parent.getByText(`확인 (${commentHref}). 다시 ${commentHref}!`, { exact: true })).toBeVisible()
   await expect(parent.getByRole('link', { name: /SQL 안내/ })).toHaveCount(1)
@@ -129,6 +130,7 @@ test('댓글과 답글의 원본 링크를 열 수 있고 미리보기에는 메
 
   await page.getByRole('button', { name: '답글 더보기', exact: true }).click()
   const reply = page.locator('#comment-82')
+  await reply.getByRole('link', { name: replyHref, exact: true }).scrollIntoViewIfNeeded()
   await expect(reply.getByRole('link', { name: replyHref, exact: true })).toHaveAttribute('href', replyHref)
   await expect(reply.getByRole('link', { name: /답글 참고 자료/ })).toBeVisible()
 })
@@ -146,12 +148,76 @@ test('댓글에서 메타데이터가 없거나 실패하면 원본 링크만 �
   const failedResponse = page.waitForResponse((response) =>
     response.status() === 502 && new URL(response.url()).searchParams.get('url') === failedHref)
   await page.goto('/community/1')
-  await failedResponse
   const commentBody = page.locator('#comment-83')
+  await commentBody.getByRole('link', { name: failedHref, exact: true }).scrollIntoViewIfNeeded()
+  await failedResponse
   await expect(commentBody.getByRole('link')).toHaveCount(2)
   await expect(commentBody.getByRole('link', { name: href, exact: true })).toHaveAttribute('href', href)
   await expect(commentBody.getByRole('link', { name: failedHref, exact: true })).toHaveAttribute('href', failedHref)
   await expect(commentBody.getByRole('link', { name: 'javascript:alert(1)' })).toHaveCount(0)
+})
+
+test('화면 밖 댓글은 조회를 미루고 고유 링크 두 개만 미리보며 이미 조회한 응답을 공유한다', async ({ page, api }) => {
+  const secondHref = 'https://example.org/second'
+  const excludedHref = 'https://example.org/third'
+  const distantHref = 'https://example.org/distant'
+  const requests: string[] = []
+
+  api.comments.push(
+    comment(81, `${href} ${href} ${secondHref} ${excludedHref}`),
+    comment(82, '댓글 간격\n'.repeat(100)),
+    comment(83, `${href} ${distantHref}`),
+  )
+  await page.route(previewPattern, (route) => {
+    const url = new URL(route.request().url()).searchParams.get('url')!
+    requests.push(url)
+    return route.fulfill({ json: { ...preview, title: `미리보기 ${url}`, imageUrl: null } })
+  })
+
+  await page.goto('/community/1')
+  const nearby = page.locator('#comment-81')
+  const distant = page.locator('#comment-83')
+  await nearby.getByRole('link', { name: excludedHref, exact: true }).scrollIntoViewIfNeeded()
+  await expect(nearby.getByText(`미리보기 ${secondHref}`, { exact: true })).toBeVisible()
+  await expect(nearby.getByText(`미리보기 ${href}`, { exact: true })).toHaveCount(1)
+  await expect(nearby.getByRole('link', { name: excludedHref, exact: true })).toHaveAttribute('href', excludedHref)
+  await expect(distant).not.toBeInViewport()
+  expect([...requests].sort()).toEqual([href, secondHref].sort())
+
+  await distant.getByRole('link', { name: distantHref, exact: true }).scrollIntoViewIfNeeded()
+  await expect(distant.getByText(`미리보기 ${distantHref}`, { exact: true })).toBeVisible()
+  await expect(distant.getByText(`미리보기 ${href}`, { exact: true })).toBeVisible()
+  expect([...requests].sort()).toEqual([href, secondHref, distantHref].sort())
+})
+
+test('진행 중인 동일 URL 조회를 공유하고 미리보기 요청은 동시에 세 개까지만 실행한다', async ({ page, api }) => {
+  const urls = ['first', 'second', 'third'].map((path) => `https://example.org/${path}`)
+  api.comments.push(comment(81, `${href} ${urls[0]}`), comment(82, `${urls[1]} ${urls[2]}`))
+  await page.setViewportSize({ width: 1440, height: 1600 })
+
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const requests: string[] = []
+  await page.route(previewPattern, async (route) => {
+    const url = new URL(route.request().url()).searchParams.get('url')!
+    requests.push(url)
+    await gate
+    await route.fulfill({ json: { ...preview, title: `미리보기 ${url}`, imageUrl: null } })
+  })
+
+  try {
+    await page.goto('/community/1')
+    await expect(page.locator('#comment-82')).toBeInViewport()
+    await expect.poll(() => requests.length).toBe(3)
+    await expect(page.waitForRequest(previewPattern, { timeout: 300 })).rejects.toThrow(/Timeout/)
+  } finally {
+    release()
+  }
+
+  for (const url of [href, ...urls]) {
+    await expect(page.getByText(`미리보기 ${url}`, { exact: true })).toHaveCount(url === href ? 2 : 1)
+  }
+  expect([...requests].sort()).toEqual([href, ...urls].sort())
 })
 
 
