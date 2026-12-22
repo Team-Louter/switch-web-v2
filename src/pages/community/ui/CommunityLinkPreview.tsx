@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { type ReactNode, useState } from 'react';
 
-import { getLinkPreview, type LinkPreviewResponse } from '@/entities/community';
+import { communityLinkPreviewOptions } from '@/entities/community';
 
 import * as S from './CommunityLinkPreview.style';
 
@@ -26,22 +27,8 @@ export function CommunityLinkPreview({
   href,
   showSourceLink = false,
 }: CommunityLinkPreviewProps) {
-  const [preview, setPreview] = useState<LinkPreviewResponse | null>(null);
+  const { data: preview } = useQuery(communityLinkPreviewOptions(href));
   const [failedImage, setFailedImage] = useState<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    getLinkPreview({ url: href, signal: controller.signal })
-      .then((data) => {
-        if (!controller.signal.aborted) setPreview(data);
-      })
-      .catch(() => {
-        // 조회에 실패해도 원본 링크는 열 수 있습니다.
-      });
-
-    return () => controller.abort();
-  }, [href]);
 
   const source = showSourceLink
     ? <div><CommunityLinkSource href={href}>{href}</CommunityLinkSource></div>

@@ -46,4 +46,5 @@ export type {
   SortResponse,
 } from './model/types'
 export { getLinkPreview } from './api/getLinkPreview'
+export { communityLinkPreviewOptions } from './model/linkPreviewQueries'
 export type { LinkPreviewResponse } from './model/linkPreview'
